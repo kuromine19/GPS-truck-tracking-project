@@ -10,3 +10,4 @@ pyarrow==17.0.0
 scikit-learn==1.5.2
 boto3==1.35.36
 confluent-kafka==2.6.1
+osmium==3.7.0
