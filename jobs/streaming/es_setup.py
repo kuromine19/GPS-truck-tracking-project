@@ -18,7 +18,7 @@ INDICES = {
         "event_id": KW, "vehicle_key": KW, "event_type": KW, "phase": KW, "severity": KW,
         "start_time": DATE, "end_time": DATE, "duration_s": {"type": "float"},
         "max_speed": {"type": "float"}, "speed_limit": {"type": "float"}, "n_points": {"type": "integer"},
-        "location": {"type": "geo_point"}, "hour_of_day": {"type": "integer"},
+        "reason": KW, "location": {"type": "geo_point"}, "hour_of_day": {"type": "integer"},
     },
     "gps-traffic": {
         "cell_id": KW, "window_start": DATE, "window_end": DATE, "location": {"type": "geo_point"},
