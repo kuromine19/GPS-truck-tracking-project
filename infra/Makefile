@@ -2,7 +2,7 @@
 COMPOSE = docker compose
 
 .PHONY: env build up-core up-streaming up-serving up-orchestration up-all workers ps logs smoke smoke-kafka down clean \
-        es-setup replay-prepare produce stream
+        es-setup replay-prepare produce stream test-detector stop-places
 
 env:            ## Tạo file .env từ mẫu (chỉ khi chưa có)
 	@test -f .env || (cp .env.example .env && echo 'Đã tạo .env, hãy đổi mật khẩu')
@@ -57,6 +57,16 @@ produce:        ## Phát lại vào Kafka
 
 stream:         ## Chạy Spark Streaming
 	$(COMPOSE) exec spark-client spark-submit /opt/jobs/streaming/stream_process.py
+
+test-detector:  ## Test logic phát hiện sự kiện bằng ca dựng sẵn
+	$(COMPOSE) exec spark-client python3 /opt/jobs/streaming/test_detector.py
+
+# ---- tham chiếu cho "dừng đỗ bất thường" (dựng trên các ngày TRƯỚC ngày phát lại)
+REF_FROM ?= 2022-06-15
+REF_TO ?= 2022-07-04
+
+stop-places:    ## Silver -> gold/stops, ref/stop_places_vehicle, ref/stop_places_public
+	$(COMPOSE) exec spark-client spark-submit /opt/jobs/analytics/stop_places.py --date-from $(REF_FROM) --date-to $(REF_TO)
 
 down:           ## Tắt hết, GIỮ dữ liệu
 	$(COMPOSE) --profile streaming --profile serving --profile orchestration down
