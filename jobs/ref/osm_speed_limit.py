@@ -7,8 +7,8 @@ Giới hạn cho từng đoạn, ưu tiên:
   1. maxspeed:hgv của OSM                         -> limit_source = osm_hgv
   2. maxspeed của OSM, không vượt mức tối đa của loại xe -> osm
   3. mặc định theo loại đường / khu đông dân cư     -> default
-"Khu đông dân cư" xấp xỉ bằng ô H3 res 9 giao với landuse=residential/commercial/retail
-(hoặc thẻ maxspeed=VN:urban / VN:rural nếu có).
+"Khu đông dân cư", ưu tiên: thẻ maxspeed=VN:urban / VN:rural -> đường residential / living_street
+-> ô H3 res 9 giao với landuse=residential/commercial/retail.
 
 MỨC MẶC ĐỊNH LẤY THEO THÔNG TƯ 38/2024/TT-BGTVT. CẦN ĐỐI CHIẾU LẠI VĂN BẢN TRƯỚC KHI ĐƯA VÀO BÁO CÁO.
 """
@@ -30,6 +30,7 @@ DEFAULTS = {
 }
 MAJOR = ["motorway", "trunk", "primary"]
 LINKS = ["motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"]
+URBAN_CLASSES = ["residential", "living_street"]  # luôn tính là trong khu đông dân cư
 
 
 def parse_args():
@@ -93,14 +94,17 @@ def make_polyfill(res):
 
 
 def limit_cols(a, urban_col):
-    """-> (speed_limit, limit_source) cho mỗi đoạn, theo cột urban (boolean)."""
+    """-> (speed_limit, limit_source, urban) cho mỗi đoạn. urban_col: ô/đoạn giao vùng landuse đô thị."""
     d = DEFAULTS[a.vehicle_class]
     hw = F.col("highway")
     lanes = F.coalesce(F.col("lanes"), F.lit(0))
     # đường đôi: way một chiều (OSM vẽ mỗi chiều 1 way) có >= 2 làn hoặc là đường lớn; hoặc 2 chiều >= 4 làn
     dual = (F.col("oneway") & ((lanes >= 2) | hw.isin(MAJOR))) | (lanes >= 4)
+    # khu đông dân cư, ưu tiên: thẻ maxspeed=VN:urban/rural -> loại đường residential/living_street
+    # (theo định nghĩa OSM là đường trong khu dân cư; landuse ở VN vẽ rất thiếu) -> vùng landuse
     urban = (F.when(F.col("maxspeed_zone") == "urban", True)
               .when(F.col("maxspeed_zone").isin("rural", "motorway"), False)
+              .when(hw.isin(URBAN_CLASSES), True)
               .otherwise(urban_col))
     default = (F.when(hw == "motorway", F.lit(a.motorway_limit))
                 .when(hw.isin(LINKS), F.lit(a.link_limit))
@@ -116,7 +120,7 @@ def limit_cols(a, urban_col):
     source = (F.when(F.col("maxspeed_hgv_kmh").isNotNull(), "osm_hgv")
                .when(F.col("maxspeed_kmh").isNotNull(), "osm")
                .otherwise("default"))
-    return limit, source
+    return limit, source, urban
 
 
 def main():
@@ -150,9 +154,10 @@ def main():
 
     # 3. ô -> giới hạn: nhiều đường qua 1 ô thì lấy giới hạn LỚN NHẤT (tránh báo nhầm khi đi đường lớn
     #    chạy cạnh đường nhỏ)
-    limit, source = limit_cols(a, F.col("urban"))
+    limit, source, urban = limit_cols(a, F.col("urban"))
     w = Window.partitionBy("h3_cell").orderBy(F.col("speed_limit").desc(), F.col("road_id"))
     cells = (road_cells.withColumn("speed_limit", limit).withColumn("limit_source", source)
+             .withColumn("urban", urban)
              .withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
              .select("h3_cell", F.lit(a.h3_res).alias("h3_res"), "speed_limit", "road_id", "highway",
                      "limit_source", "urban"))
@@ -160,7 +165,7 @@ def main():
 
     # 4. ref/roads (theo frame): khu đông dân cư nếu >= 50% số ô của đoạn nằm trong vùng đô thị
     urban_share = road_cells.groupBy("road_id").agg(F.avg(F.col("urban").cast("double")).alias("urban_share"))
-    limit_r, source_r = limit_cols(a, F.col("urban_share") >= 0.5)
+    limit_r, source_r, _ = limit_cols(a, F.col("urban_share") >= 0.5)
     road_tbl = (roads.join(urban_share, "road_id", "left")
                 .withColumn("urban_share", F.coalesce("urban_share", F.lit(0.0)))
                 .withColumn("speed_limit", limit_r).withColumn("limit_source", source_r)
@@ -200,6 +205,8 @@ def report(spark, a):
     print(f"  Ô H3                       : {cells.count():,}")
     for r in cells.groupBy("limit_source").count().orderBy("limit_source").collect():
         print(f"  Ô theo nguồn {r['limit_source']:<13}: {r['count']:,}")
+    for r in cells.groupBy("urban").count().orderBy("urban").collect():
+        print(f"  Ô {'trong' if r['urban'] else 'ngoài'} khu đông dân cư   : {r['count']:,}")
     for r in cells.groupBy("speed_limit").count().orderBy("speed_limit").collect():
         print(f"  Ô giới hạn {r['speed_limit']:>5.0f} km/h      : {r['count']:,}")
 

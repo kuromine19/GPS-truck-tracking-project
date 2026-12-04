@@ -37,8 +37,14 @@ trong `osm_speed_limit.py`.
 
 - **Đường đôi:** way một chiều (OSM vẽ mỗi chiều một way) có ≥ 2 làn hoặc thuộc `motorway/trunk/primary`; hoặc
   đường hai chiều ≥ 4 làn.
-- **Khu đông dân cư:** ô H3 res 9 (~0,1 km²) giao với vùng `landuse` đô thị. Thẻ `maxspeed=VN:urban/VN:rural`
-  nếu có thì được ưu tiên. Luật xác định khu đông dân cư bằng biển báo, nên đây chỉ là xấp xỉ.
+- **Khu đông dân cư**, xét theo thứ tự:
+  1. thẻ `maxspeed=VN:urban/VN:rural` nếu có;
+  2. đường `residential` và `living_street` luôn tính là trong khu dân cư (theo định nghĩa của OSM);
+  3. ô H3 res 9 (~0,1 km²) giao với vùng `landuse` đô thị.
+
+  Lần chạy đầu chỉ dùng cách 3: 91% số ô ra 70 km/h, kể cả 2,16 triệu ô đường `residential`, vì vùng
+  `landuse` ở Việt Nam vẽ rất thiếu. Các đường lớn (`tertiary`, `secondary`...) đi qua thị trấn vẫn có thể bị
+  tính là ngoài khu dân cư. Luật xác định khu đông dân cư bằng biển báo, nên đây chỉ là xấp xỉ.
 - **Ô → giới hạn:** đường được lấy mẫu mỗi 25 m và đổi sang ô H3 res 10 (cạnh ~75 m). Nhiều đường qua cùng một ô
   thì lấy giới hạn **lớn nhất**, để không báo nhầm khi xe chạy đường lớn sát đường nhỏ.
 
