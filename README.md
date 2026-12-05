@@ -14,7 +14,7 @@ Kiến trúc, câu hỏi nghiên cứu và phân công: [`docs/frame_phan_cong.m
 | `jobs/ingest/` | Đọc file dump → Bronze → Silver | Đạt |
 | `jobs/streaming/` | Phát lại dump vào Kafka, Spark Structured Streaming, đẩy Elasticsearch | Đạt |
 | `jobs/common/` | Hàm đọc/làm sạch điểm GPS dùng chung cho batch và streaming | |
-| `jobs/ref/` | OSM → `ref/roads`, `ref/h3_speed_limit` (giới hạn tốc độ theo ô H3) | Bách Hợp |
+| `jobs/analytics/` | Bảng tham chiếu từ lịch sử cho streaming: điểm dừng quen / điểm dừng chung (`stop_places.py`) | |
 | `jobs/gold/` | Bảng tổng hợp Gold | Thảo Trang |
 | `dags/` | DAG Airflow | người viết job tương ứng |
 | `scripts/` | Script chạy trên máy (sinh dữ liệu giả lập, ...) | |

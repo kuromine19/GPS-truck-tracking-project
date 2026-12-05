@@ -56,16 +56,55 @@ Chạy lại từ đầu: dừng stream, xoá `s3a://gps/_checkpoints/streaming/
 
 | Sự kiện | Điều kiện mặc định | Ghi chú |
 |---|---|---|
-| `speeding` (Safety) | `speed > 80 + 5` km/h, ≥ 2 điểm, kéo dài ≥ 30 s, không đứt quá 2 phút | Giới hạn **tạm một giá trị** cho xe tải ngoài khu đông dân cư; thay bằng bảng tra ô H3 khi có `ref.roads`. `severity` theo mức vượt: low < 10, medium < 20, high ≥ 20 km/h |
+| `speeding` (Safety) | Bắt đầu khi `speed > limit + 5` km/h; ≥ 2 điểm, kéo dài ≥ 30 s, không đứt quá 2 phút. Kết thúc khi có 2 điểm liên tiếp `≤ limit` (hysteresis, `--speeding-exit-n`) | `limit` tra theo ô H3 trong `ref/h3_speed_limit` (`--speed-limit-ref`); điểm không khớp ô nào, hoặc chưa có bảng, dùng `--speed-limit 80`. `severity` theo mức vượt so với `limit`: low < 10, medium < 20, high ≥ 20 km/h |
 | `continuous_driving` (Safety) | Chạy ≥ 4 giờ, không có lần nghỉ ≥ 15 phút (dừng hoặc mất tín hiệu) | Theo quy định thời gian lái xe liên tục tối đa 4 giờ |
-| `stop` (Compliance) | `speed < 3` km/h, trong bán kính 150 m, ≥ 15 phút; `severity=long` nếu ≥ 120 phút | Khoảng im lặng khi xe tắt máy vẫn tính là đang đỗ nếu vị trí không đổi |
+| `stop` (Compliance) | `speed < 3` km/h, trong bán kính 150 m, ≥ 15 phút | Khoảng im lặng khi xe tắt máy vẫn tính là đang đỗ nếu vị trí không đổi. Phân loại nơi dừng ở bảng dưới |
 
 Mỗi sự kiện ra 2 bản ghi: `phase=alert` ngay khi đủ điều kiện (cảnh báo tức thời) và `phase=closed`
-khi kết thúc (thời lượng, vận tốc lớn nhất). Trạng thái theo xe giữ trong state store (RocksDB);
-xe im lặng quá lâu thì đóng sự kiện theo **event time** (watermark 10 phút theo `gps_time`).
+khi kết thúc (thời lượng, vận tốc lớn nhất). Riêng `stop` có thêm `phase=escalate` (`severity=long`)
+khi lần đỗ **đang diễn ra** vượt ngưỡng dừng lâu, để cảnh báo ngay lúc xe còn đỗ. Trạng thái theo xe
+giữ trong state store (RocksDB); xe im lặng quá lâu thì đóng sự kiện theo **event time** (watermark
+10 phút theo `gps_time`).
 
-**Chưa làm:** "dừng đỗ bất thường" theo nghĩa *không phải kho/điểm giao quen thuộc* (cần `stop_clusters`
-từ batch) và "lệch tuyến" (cần tuyến kế hoạch hoặc tuyến thường đi của từng xe).
+### Lọc nhiễu vận tốc (chỉ áp dụng cho `speeding`)
+
+Khi 2 điểm liên tiếp cách nhau ≤ 30 s, so `speed` báo về với vận tốc tính từ quãng đường (haversine / thời
+gian). Nếu `speed` cao hơn quá 40 km/h **và** quá 2 lần thì bỏ qua điểm đó: không kéo dài, không cắt đợt
+vượt tốc. Chỉ bắt chiều "cao hơn" vì `SpeedMax` có thể là vận tốc lớn nhất trong khoảng báo cáo. Số điểm
+bị bỏ ghi ở `reason=noise_skipped=N` của bản ghi `closed`. Tắt bằng `--speed-check-kmh 0`.
+
+### Bảng giới hạn tốc độ `ref/h3_speed_limit` (job OSM ghi, streaming đọc)
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `h3_cell` | bigint (nên dùng) hoặc string | Mọi ô cùng một resolution; streaming tự lấy resolution từ ô đầu tiên. `jobs/ref/osm_speed_limit.py` ghi res 10 |
+| `speed_limit` | double, km/h | Giới hạn cho **xe tải**. Một ô chỉ một dòng; nếu nhiều đường cắt qua ô thì lấy giá trị **lớn nhất**, để tránh báo nhầm khi đang đi đường lớn chạy cạnh đường nhỏ |
+
+Bảng được cache rồi stream-static join vào luồng điểm. Ô không có trong bảng thì dùng `--speed-limit`.
+Cách dựng bảng: [`jobs/ref/README.md`](../ref/README.md).
+
+### Dừng đỗ bất thường
+
+Cần bảng tham chiếu do `jobs/analytics/stop_places.py` tạo (`make stop-places`), đọc một lần khi khởi
+động stream. Cập nhật bảng thì phải chạy lại stream.
+
+| `reason` | Ý nghĩa | `severity` lúc `alert` | Nâng cấp thành `long` khi |
+|---|---|---|---|
+| `vehicle_place` | Trong bán kính một điểm quen của chính xe đó (DBSCAN các lần dừng lịch sử) | `normal` | đỗ lâu hơn max(120 phút, p95 thời lượng đỗ ở điểm đó) → `over_usual_duration` |
+| `public_place` | Không phải điểm quen của xe, nhưng ô H3 (hoặc ô kề) là nơi ≥ 5 xe khác nhau từng dừng | `normal` | như trên, theo p95 của ô |
+| `unknown_place` | Không thuộc hai loại trên; thêm `,night` nếu bắt đầu trong 22h–5h | **`anomalous`** | đỗ ≥ 120 phút → `over_long_stop` |
+| `no_reference` | Chưa có bảng tham chiếu | `normal` | đỗ ≥ 120 phút |
+
+Thiết bị tắt hẳn khi đỗ (không gửi điểm) thì không có `escalate`. Lần đỗ đó chỉ được báo khi xe chạy lại
+(`closed`) hoặc khi hết timeout.
+
+**Chưa làm:** "lệch tuyến" (cần tuyến kế hoạch hoặc tuyến thường đi của từng xe).
+
+### Kiểm thử
+
+`make test-detector` chạy các ca dựng sẵn trong `test_detector.py`, gồm vượt tốc cơ bản, điểm tụt tốc độ
+giữa đợt, nhiễu vận tốc, giới hạn theo đoạn đường, dừng lâu, và dừng ở điểm quen, điểm chung, nơi lạ. Sửa
+quy tắc thì chạy lại lệnh này.
 
 ## Đảm bảo dữ liệu
 

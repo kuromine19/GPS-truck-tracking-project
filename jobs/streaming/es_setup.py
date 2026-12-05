@@ -18,7 +18,7 @@ INDICES = {
         "event_id": KW, "vehicle_key": KW, "event_type": KW, "phase": KW, "severity": KW,
         "start_time": DATE, "end_time": DATE, "duration_s": {"type": "float"},
         "max_speed": {"type": "float"}, "speed_limit": {"type": "float"}, "n_points": {"type": "integer"},
-        "location": {"type": "geo_point"}, "hour_of_day": {"type": "integer"},
+        "reason": KW, "location": {"type": "geo_point"}, "hour_of_day": {"type": "integer"},
     },
     "gps-traffic": {
         "cell_id": KW, "window_start": DATE, "window_end": DATE, "location": {"type": "geo_point"},
@@ -57,7 +57,8 @@ def main():
         if st < 300:
             print(f"[ES] tạo index {idx}")
         elif "resource_already_exists_exception" in body:
-            print(f"[ES] index {idx} đã có")
+            st, body = call("PUT", f"{a.es_url}/{idx}/_mapping", {"properties": props})
+            print(f"[ES] index {idx} đã có, cập nhật mapping: {'ok' if st < 300 else body[:200]}")
         else:
             raise SystemExit(f"[ES] lỗi tạo {idx}: {st} {body[:300]}")
 
