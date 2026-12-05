@@ -67,6 +67,18 @@ REF_TO ?= 2022-07-04
 
 stop-places:    ## Silver -> gold/stops, ref/stop_places_vehicle, ref/stop_places_public
 	$(COMPOSE) exec spark-client spark-submit /opt/jobs/analytics/stop_places.py --date-from $(REF_FROM) --date-to $(REF_TO)
+# ---- giới hạn tốc độ từ OSM (Geofabrik). Bản đồ là bản HIỆN TẠI, không phải 2022
+OSM_URL ?= https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
+
+osm-download:   ## Tải OSM Việt Nam về data/osm/
+	$(COMPOSE) exec spark-client sh -c 'mkdir -p /data/osm && curl -fL -o /data/osm/vietnam-latest.osm.pbf $(OSM_URL)'
+
+osm-extract:    ## .pbf -> data/osm/roads.parquet, urban.parquet (tự cài pyosmium nếu image chưa build lại)
+	$(COMPOSE) exec spark-client sh -c 'python3 -c "import osmium" 2>/dev/null || pip install -q osmium==3.7.0'
+	$(COMPOSE) exec spark-client python3 /opt/jobs/ref/osm_extract.py
+
+osm-speed-limit: ## -> ref/roads, ref/h3_speed_limit. Đo độ phủ: make osm-speed-limit CHECK=2022-07-05
+	$(COMPOSE) exec spark-client spark-submit /opt/jobs/ref/osm_speed_limit.py $(if $(CHECK),--check-date $(CHECK))
 
 down:           ## Tắt hết, GIỮ dữ liệu
 	$(COMPOSE) --profile streaming --profile serving --profile orchestration down
