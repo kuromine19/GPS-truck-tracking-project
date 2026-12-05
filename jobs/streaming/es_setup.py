@@ -57,7 +57,8 @@ def main():
         if st < 300:
             print(f"[ES] tạo index {idx}")
         elif "resource_already_exists_exception" in body:
-            print(f"[ES] index {idx} đã có")
+            st, body = call("PUT", f"{a.es_url}/{idx}/_mapping", {"properties": props})
+            print(f"[ES] index {idx} đã có, cập nhật mapping: {'ok' if st < 300 else body[:200]}")
         else:
             raise SystemExit(f"[ES] lỗi tạo {idx}: {st} {body[:300]}")
 
