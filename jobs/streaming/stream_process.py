@@ -314,7 +314,8 @@ def make_detector(a, places=None):
         # chỉ kết thúc sau sp_exit_n điểm liên tiếp <= lim (1 điểm nhiễu không cắt đợt)
         if v > lim + tol or (s["sp_start"] and v > lim):
             if is_noise(s, v, t, lat, lon, gap):
-                s["sp_noise"] += 1  # bỏ qua: không kéo dài, không cắt đợt
+                if s["sp_start"]:  # chỉ đếm khi đang trong đợt, tránh dồn sang đợt sau
+                    s["sp_noise"] += 1  # bỏ qua: không kéo dài, không cắt đợt
                 return
             ex = v - lim
             if not s["sp_start"]:
