@@ -57,10 +57,12 @@ Xem kết quả:
 
 | Dashboard | Panel | Lọc |
 |---|---|---|
-| `gps-alerts-speeding` – Cảnh báo vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bản đồ nhiệt và bản đồ lưới số cảnh báo (Kibana Maps, theo điểm bắt đầu đợt vượt tốc); bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
+| `gps-alerts-speeding` – Cảnh báo vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bản đồ nhiệt và bản đồ lưới số cảnh báo (Kibana Maps, theo điểm bắt đầu đợt vượt tốc); bảng xe vi phạm nhiều nhất (số lần, vận tốc lớn nhất, vượt giới hạn nhiều nhất) | `event_type:speeding and phase:alert` |
 | `gps-alerts-stop` – Cảnh báo dừng đỗ bất thường | Tổng quan (nơi lạ, nơi lạ ban đêm, quá lâu, tổng); phân loại nơi dừng (`reason`); theo thời gian và mức; danh sách dừng bất thường | `event_type:stop`, `phase:alert` hoặc `escalate` |
 
 Mỗi sự kiện có nhiều bản ghi (`alert`, `escalate`, `closed`), nên các panel lọc theo `phase` để không đếm trùng.
+Cột "vượt giới hạn" dùng trường tính toán `vuot_gioi_han = max_speed - speed_limit` của data view `gps-events`,
+do `es_setup.py` tạo (không lưu trong ES), nên phải chạy `make es-setup` trước `make kibana-dashboard`.
 Dashboard mở sẵn khoảng 15/06 → 15/07/2022 (dữ liệu phát lại), tự làm mới mỗi 30 s. Đổi khoảng thời gian bằng
 `--time-from/--time-to`. Chạy lại script sẽ **ghi đè** các chỉnh sửa trên UI; muốn giữ chỉnh sửa thì lưu thành
 dashboard khác (*Save as*). `--out file.ndjson` để xuất file import tay (Stack Management → Saved objects).

@@ -204,7 +204,8 @@ def build_objects(time_from, time_to):
             bar_params("Số cảnh báo"), Q_SPEEDING, SPEED_COLORS),
         vis("gps-alerts-sp-top", "Vượt tốc – xe vi phạm nhiều nhất", "table",
             [count("1", "Số lần"), metric_agg("3", "max", "max_speed", "Vận tốc lớn nhất (km/h)"),
-             metric_agg("4", "min", "speed_limit", "Giới hạn thấp nhất gặp (km/h)"),
+             # vuot_gioi_han: trường tính toán của data view (es_setup.py) = max_speed - speed_limit
+             metric_agg("4", "max", "vuot_gioi_han", "Vượt giới hạn nhiều nhất (km/h)"),
              terms("2", "vehicle_key", "bucket", size=20, label="Xe")],
             table_params(), Q_SPEEDING),
 
