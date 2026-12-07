@@ -205,7 +205,6 @@ def build_objects(time_from, time_to):
         vis("gps-alerts-sp-top", "Vượt tốc – xe vi phạm nhiều nhất", "table",
             [count("1", "Số lần"), metric_agg("3", "max", "max_speed", "Vận tốc lớn nhất (km/h)"),
              metric_agg("4", "min", "speed_limit", "Giới hạn thấp nhất gặp (km/h)"),
-             metric_agg("5", "avg", "duration_s", "Thời lượng TB đến lúc báo (s)"),
              terms("2", "vehicle_key", "bucket", size=20, label="Xe")],
             table_params(), Q_SPEEDING),
 
