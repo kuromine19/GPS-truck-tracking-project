@@ -121,6 +121,65 @@ def saved_search(sid, title, query, columns):
     }
 
 
+def map_obj(mid, title, layer, time_from, time_to):
+    """Bản đồ Kibana Maps: nền EMS + 1 lớp dữ liệu. Ghi theo định dạng 7.x (indexPatternId trong
+    sourceDescriptor); Kibana tự chuyển lên định dạng hiện tại và tách tham chiếu data view khi import."""
+    base = {"id": "base", "type": "VECTOR_TILE", "label": None, "visible": True, "alpha": 1,
+            "minZoom": 0, "maxZoom": 24, "sourceDescriptor": {"type": "EMS_TMS", "isAutoSelect": True},
+            "style": {"type": "VECTOR_TILE"}}
+    return {
+        "type": "map", "id": mid,
+        "attributes": {
+            "title": title, "description": "",
+            "layerListJSON": json.dumps([base, layer], ensure_ascii=False),
+            "mapStateJSON": json.dumps({
+                "zoom": 5.5, "center": {"lon": 106.0, "lat": 16.0},
+                "timeFilters": {"from": time_from, "to": time_to},
+                "refreshConfig": {"isPaused": True, "interval": 0},
+                "query": {"query": "", "language": "kuery"}, "filters": [],
+                "settings": {"autoFitToDataBounds": True},
+            }),
+            "uiStateJSON": json.dumps({"isLayerTOCOpen": True, "openTOCDetails": [layer["id"]]}),
+        },
+        "references": [],
+    }
+
+
+def grid_source(sid, request_type, resolution, metrics):
+    return {"type": "ES_GEO_GRID", "id": sid, "indexPatternId": DATA_VIEW, "geoField": "location",
+            "requestType": request_type, "resolution": resolution, "metrics": metrics,
+            "applyGlobalQuery": True, "applyGlobalTime": True}
+
+
+def speeding_maps(time_from, time_to):
+    layer_query = {"query": Q_SPEEDING, "language": "kuery"}
+    heat = {
+        "id": "speeding-heat", "type": "HEATMAP", "label": "Mật độ cảnh báo vượt tốc",
+        "visible": True, "alpha": 0.8, "minZoom": 0, "maxZoom": 24, "query": layer_query,
+        "sourceDescriptor": grid_source("src-speeding-heat", "heatmap", "MOST_FINE", [{"type": "count"}]),
+        "style": {"type": "HEATMAP", "colorRampName": "theclassic"},
+    }
+    grid = {
+        "id": "speeding-grid", "type": "VECTOR", "label": "Số cảnh báo vượt tốc theo ô",
+        "visible": True, "alpha": 0.75, "minZoom": 0, "maxZoom": 24, "query": layer_query,
+        "sourceDescriptor": grid_source("src-speeding-grid", "grid", "FINE", [
+            {"type": "count", "label": "Số cảnh báo"},
+            {"type": "max", "field": "max_speed", "label": "Vận tốc lớn nhất (km/h)"},
+        ]),
+        "style": {"type": "VECTOR", "properties": {
+            "fillColor": {"type": "DYNAMIC", "options": {
+                "color": "Yellow to Red", "field": {"name": "doc_count", "origin": "source"},
+                "fieldMetaOptions": {"isEnabled": True, "sigma": 3}}},
+            "lineColor": {"type": "STATIC", "options": {"color": "#FFFFFF"}},
+            "lineWidth": {"type": "STATIC", "options": {"size": 0.5}},
+        }},
+    }
+    return [
+        map_obj("gps-alerts-sp-map-heat", "Vượt tốc – bản đồ nhiệt", heat, time_from, time_to),
+        map_obj("gps-alerts-sp-map-grid", "Vượt tốc – số cảnh báo theo ô lưới", grid, time_from, time_to),
+    ]
+
+
 def build_objects(time_from, time_to):
     objs = [
         # ---------------- Phần 1: vượt tốc độ
@@ -179,13 +238,17 @@ def build_objects(time_from, time_to):
                      ["vehicle_key", "phase", "severity", "reason", "duration_s", "location"]),
     ]
 
+    objs += speeding_maps(time_from, time_to)
+
     # 2 dashboard riêng, bố cục lưới 48 cột
     objs.append(dashboard("gps-alerts-speeding", "GPS – Cảnh báo vượt tốc độ", [
         ("gps-alerts-md-speeding", "visualization", 0, 0, 48, 4),
         ("gps-alerts-sp-overview", "visualization", 0, 4, 12, 14),
         ("gps-alerts-sp-time", "visualization", 12, 4, 18, 14),
         ("gps-alerts-sp-hour", "visualization", 30, 4, 18, 14),
-        ("gps-alerts-sp-top", "visualization", 0, 18, 48, 16),
+        ("gps-alerts-sp-map-heat", "map", 0, 18, 24, 22),
+        ("gps-alerts-sp-map-grid", "map", 24, 18, 24, 22),
+        ("gps-alerts-sp-top", "visualization", 0, 40, 48, 16),
     ], time_from, time_to))
     objs.append(dashboard("gps-alerts-stop", "GPS – Cảnh báo dừng đỗ bất thường", [
         ("gps-alerts-md-stop", "visualization", 0, 0, 48, 4),

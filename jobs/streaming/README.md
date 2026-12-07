@@ -57,7 +57,7 @@ Xem kết quả:
 
 | Dashboard | Panel | Lọc |
 |---|---|---|
-| `gps-alerts-speeding` – Cảnh báo vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
+| `gps-alerts-speeding` – Cảnh báo vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bản đồ nhiệt và bản đồ lưới số cảnh báo (Kibana Maps, theo điểm bắt đầu đợt vượt tốc); bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
 | `gps-alerts-stop` – Cảnh báo dừng đỗ bất thường | Tổng quan (nơi lạ, nơi lạ ban đêm, quá lâu, tổng); phân loại nơi dừng (`reason`); theo thời gian và mức; danh sách dừng bất thường | `event_type:stop`, `phase:alert` hoặc `escalate` |
 
 Mỗi sự kiện có nhiều bản ghi (`alert`, `escalate`, `closed`), nên các panel lọc theo `phase` để không đếm trùng.
