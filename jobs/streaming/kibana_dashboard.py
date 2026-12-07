@@ -165,6 +165,8 @@ def speeding_maps(time_from, time_to):
         "sourceDescriptor": grid_source("src-speeding-grid", "grid", "FINE", [
             {"type": "count", "label": "Số cảnh báo"},
             {"type": "max", "field": "max_speed", "label": "Vận tốc lớn nhất (km/h)"},
+            # ô lớn (thu nhỏ bản đồ) có thể gồm nhiều đường -> lấy giới hạn thấp nhất
+            {"type": "min", "field": "speed_limit", "label": "Giới hạn tốc độ (km/h)"},
         ]),
         "style": {"type": "VECTOR", "properties": {
             "fillColor": {"type": "DYNAMIC", "options": {
