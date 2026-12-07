@@ -22,7 +22,7 @@ Kafka gps-raw (key = vehicle_key)               ├─► Kafka gps-alerts (cả
 | `producer.py` | Đọc Parquet tuần tự, gửi vào `gps-raw` theo nhịp `--speedup` (và `--max-rate` cho thí nghiệm tải) |
 | `stream_process.py` | Truy vấn `points` (Bronze/Silver/quarantine/vị trí), `events` (phát hiện sự kiện), `traffic` (tổng hợp) |
 | `es_setup.py` | Tạo index ES (có `geo_point`) và data view Kibana |
-| `kibana_dashboard.py` | Dashboard Kibana "GPS – Cảnh báo": vượt tốc độ và dừng đỗ bất thường |
+| `kibana_dashboard.py` | Dashboard Kibana: cảnh báo vượt tốc độ, cảnh báo dừng đỗ bất thường, theo dõi xe (tracking) |
 | `../common/gps_parse.py` | Đọc mảng điểm và quy tắc làm sạch – **dùng chung với batch** (`to_silver.py`) |
 
 **Vì sao không phát thẳng từ dump:** dữ liệu trong dump không theo thứ tự thời gian (mỗi phần
@@ -36,7 +36,7 @@ Các lệnh `make` chạy trong `infra/`. Máy ~6–8 GB RAM: bắt đầu với
 ```bash
 make up-core && make up-streaming      # MinIO, Spark, Kafka (+ tạo topic)
 make up-serving && make es-setup       # Elasticsearch, Kibana (có thể bỏ qua: stream vẫn chạy, chỉ báo lỗi ES)
-make kibana-dashboard                  # 2 dashboard cảnh báo (cần es-setup trước)
+make kibana-dashboard                  # 2 dashboard cảnh báo + dashboard tracking (cần es-setup trước)
 make replay-prepare DATE=2022-07-05 VEHICLES=2000
 ```
 
@@ -52,6 +52,7 @@ Xem kết quả:
 - Kibana http://localhost:5601 – *Discover* / *Maps* với data view `gps-positions`, `gps-events`, `gps-traffic`
 - Dashboard cảnh báo vượt tốc http://localhost:5601/app/dashboards#/view/gps-alerts-speeding
 - Dashboard cảnh báo dừng đỗ http://localhost:5601/app/dashboards#/view/gps-alerts-stop
+- Dashboard theo dõi xe http://localhost:5601/app/dashboards#/view/gps-tracking
 
 ### Dashboard cảnh báo (2 dashboard riêng)
 
@@ -66,6 +67,17 @@ do `es_setup.py` tạo (không lưu trong ES), nên phải chạy `make es-setup
 Dashboard mở sẵn khoảng 15/06 → 15/07/2022 (dữ liệu phát lại), tự làm mới mỗi 30 s. Đổi khoảng thời gian bằng
 `--time-from/--time-to`. Chạy lại script sẽ **ghi đè** các chỉnh sửa trên UI; muốn giữ chỉnh sửa thì lưu thành
 dashboard khác (*Save as*). `--out file.ndjson` để xuất file import tay (Stack Management → Saved objects).
+
+### Dashboard theo dõi xe (`gps-tracking`)
+
+Chọn 1 xe ở ô **Chọn xe** phía trên; mọi panel lọc theo xe đó, tự làm mới 5 s/lần khi stream đang chạy.
+Bản đồ có 4 lớp: vệt đường đi (chấm nhỏ, xanh nhạt → đậm = cũ → mới), cảnh báo dừng đỗ (vàng), cảnh báo vượt
+tốc (đỏ), vị trí hiện tại (xanh đậm). Bên cạnh: vận tốc hiện tại, biểu đồ vận tốc theo thời gian, danh sách cảnh báo.
+
+Vệt đường đi lấy từ index `gps-tracks`, do truy vấn `points` ghi: mỗi xe giữ 1 điểm / `--track-every-s` giây
+(mặc định 30; `0` = tắt). `--track-vehicles 123,456` chỉ ghi cho vài xe nếu ES yếu (mọi xe, 30 s ≈ 2.900 điểm/xe/ngày).
+Vệt vẽ bằng chuỗi điểm chứ không phải đường nối vì lớp *Tracks* của Kibana Maps cần aggregation `geo_line`,
+không có trong license basic. Vệt chỉ có từ lúc chạy stream bản này trở đi.
 
 Chạy lại từ đầu: dừng stream, xoá `s3a://gps/_checkpoints/streaming/` và các bảng `*/stream_*` trên MinIO
 (console http://localhost:9001), rồi `stream_process.py --starting-offsets earliest` nếu muốn đọc lại Kafka.

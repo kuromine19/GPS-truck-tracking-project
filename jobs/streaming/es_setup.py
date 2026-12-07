@@ -25,8 +25,14 @@ INDICES = {
         "n_points": {"type": "integer"}, "n_vehicles": {"type": "integer"},
         "avg_speed": {"type": "float"}, "n_moving_points": {"type": "integer"},
     },
+    # vệt đường đi (stream_process.py --track-every-s), cho dashboard tracking
+    "gps-tracks": {
+        "doc_id": KW, "vehicle_key": KW, "gps_time": DATE, "speed": {"type": "float"},
+        "heading": {"type": "integer"}, "location": {"type": "geo_point"},
+    },
 }
-TIME_FIELD = {"gps-positions": "gps_time", "gps-events": "start_time", "gps-traffic": "window_start"}
+TIME_FIELD = {"gps-positions": "gps_time", "gps-events": "start_time", "gps-traffic": "window_start",
+              "gps-tracks": "gps_time"}
 
 # trường tính toán của data view (không lưu trong ES, tính lúc truy vấn); kibana_dashboard.py dùng
 RUNTIME_FIELDS = {

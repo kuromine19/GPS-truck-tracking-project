@@ -1,9 +1,10 @@
-"""2 dashboard Kibana: "GPS – Cảnh báo vượt tốc độ" (Safety) và "GPS – Cảnh báo dừng đỗ bất thường" (Compliance).
+"""Dashboard Kibana: "GPS – Cảnh báo vượt tốc độ" (Safety), "GPS – Cảnh báo dừng đỗ bất thường" (Compliance)
+và "GPS – Theo dõi xe (tracking)" (bản đồ 1 xe: vệt đường đi, vị trí hiện tại, điểm cảnh báo).
 
     python3 /opt/jobs/streaming/kibana_dashboard.py                 # import thẳng vào Kibana
     python3 /opt/jobs/streaming/kibana_dashboard.py --out /data/kibana_alerts.ndjson   # chỉ ghi file
 
-Cần chạy es_setup.py trước (data view id "gps-events"). Chạy lại nhiều lần được: id cố định, ghi đè.
+Cần chạy es_setup.py trước (data view gps-events, gps-positions, gps-tracks). Chạy lại nhiều lần được: id cố định, ghi đè.
 Dùng visualization dạng aggregation (legacy) thay vì Lens: định dạng ổn định khi import, vẫn sửa được trên UI.
 File .ndjson cũng import tay được: Stack Management -> Saved objects -> Import.
 """
@@ -15,6 +16,8 @@ import urllib.request
 import uuid
 
 DATA_VIEW = "gps-events"
+POSITIONS = "gps-positions"   # vị trí mới nhất mỗi xe
+TRACKS = "gps-tracks"         # vệt đường đi (stream_process.py --track-every-s)
 INDEX_REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
 
 # KQL cho từng nhóm sự kiện (mỗi sự kiện có nhiều bản ghi: alert / escalate / closed -> lọc đúng phase để không đếm trùng)
@@ -35,7 +38,7 @@ def search_source(query, with_index=True):
     return json.dumps(s, ensure_ascii=False)
 
 
-def vis(vid, title, vis_type, aggs, params, query="", colors=None, description=""):
+def vis(vid, title, vis_type, aggs, params, query="", colors=None, description="", data_view=DATA_VIEW):
     with_index = vis_type != "markdown"
     return {
         "type": "visualization", "id": vid,
@@ -46,7 +49,7 @@ def vis(vid, title, vis_type, aggs, params, query="", colors=None, description="
             "uiStateJSON": json.dumps({"vis": {"colors": colors}} if colors else {}),
             "kibanaSavedObjectMeta": {"searchSourceJSON": search_source(query, with_index)},
         },
-        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": DATA_VIEW}] if with_index else [],
+        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": data_view}] if with_index else [],
     }
 
 
@@ -111,19 +114,20 @@ def table_params():
             "showTotal": False, "totalFunc": "sum", "percentageCol": ""}
 
 
-def saved_search(sid, title, query, columns):
+def saved_search(sid, title, query, columns, data_view=DATA_VIEW, sort_field="start_time"):
     return {
         "type": "search", "id": sid,
         "attributes": {"title": title, "description": "", "columns": columns,
-                       "sort": [["start_time", "desc"]], "version": 1,
+                       "sort": [[sort_field, "desc"]], "version": 1,
                        "kibanaSavedObjectMeta": {"searchSourceJSON": search_source(query)}},
-        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": DATA_VIEW}],
+        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": data_view}],
     }
 
 
-def map_obj(mid, title, layer, time_from, time_to):
-    """Bản đồ Kibana Maps: nền EMS + 1 lớp dữ liệu. Ghi theo định dạng 7.x (indexPatternId trong
+def map_obj(mid, title, layers, time_from, time_to):
+    """Bản đồ Kibana Maps: nền EMS + các lớp dữ liệu (1 lớp hoặc list). Ghi theo định dạng 7.x (indexPatternId trong
     sourceDescriptor); Kibana tự chuyển lên định dạng hiện tại và tách tham chiếu data view khi import."""
+    layers = layers if isinstance(layers, list) else [layers]
     base = {"id": "base", "type": "VECTOR_TILE", "label": None, "visible": True, "alpha": 1,
             "minZoom": 0, "maxZoom": 24, "sourceDescriptor": {"type": "EMS_TMS", "isAutoSelect": True},
             "style": {"type": "VECTOR_TILE"}}
@@ -131,7 +135,7 @@ def map_obj(mid, title, layer, time_from, time_to):
         "type": "map", "id": mid,
         "attributes": {
             "title": title, "description": "",
-            "layerListJSON": json.dumps([base, layer], ensure_ascii=False),
+            "layerListJSON": json.dumps([base] + layers, ensure_ascii=False),
             "mapStateJSON": json.dumps({
                 "zoom": 5.5, "center": {"lon": 106.0, "lat": 16.0},
                 "timeFilters": {"from": time_from, "to": time_to},
@@ -139,7 +143,7 @@ def map_obj(mid, title, layer, time_from, time_to):
                 "query": {"query": "", "language": "kuery"}, "filters": [],
                 "settings": {"autoFitToDataBounds": True},
             }),
-            "uiStateJSON": json.dumps({"isLayerTOCOpen": True, "openTOCDetails": [layer["id"]]}),
+            "uiStateJSON": json.dumps({"isLayerTOCOpen": True, "openTOCDetails": [l["id"] for l in layers]}),
         },
         "references": [],
     }
@@ -179,6 +183,82 @@ def speeding_maps(time_from, time_to):
     return [
         map_obj("gps-alerts-sp-map-heat", "Vượt tốc – bản đồ nhiệt", heat, time_from, time_to),
         map_obj("gps-alerts-sp-map-grid", "Vượt tốc – số cảnh báo theo ô lưới", grid, time_from, time_to),
+    ]
+
+
+# ---- dashboard tracking 1 xe: vệt đường đi + vị trí hiện tại + điểm cảnh báo
+def doc_layer(lid, label, data_view, query, tooltip, fill, size, sort_field, line="#FFFFFF", line_w=1,
+              alpha=1.0, label_field=None):
+    """Lớp điểm từng bản ghi (ES_SEARCH). fill = mã màu, hoặc dict style DYNAMIC."""
+    props = {
+        "fillColor": fill if isinstance(fill, dict) else {"type": "STATIC", "options": {"color": fill}},
+        "lineColor": {"type": "STATIC", "options": {"color": line}},
+        "lineWidth": {"type": "STATIC", "options": {"size": line_w}},
+        "iconSize": {"type": "STATIC", "options": {"size": size}},
+        "symbolizeAs": {"options": {"value": "circle"}},
+    }
+    if label_field:
+        props["labelText"] = {"type": "DYNAMIC", "options": {"field": {"name": label_field, "origin": "source"}}}
+    return {
+        "id": lid, "type": "VECTOR", "label": label, "visible": True, "alpha": alpha,
+        "minZoom": 0, "maxZoom": 24, "query": {"query": query, "language": "kuery"},
+        "sourceDescriptor": {
+            "type": "ES_SEARCH", "id": f"src-{lid}", "indexPatternId": data_view, "geoField": "location",
+            "geoFieldType": "geo_point", "filterByMapBounds": True, "scalingType": "LIMIT",
+            "tooltipProperties": tooltip, "sortField": sort_field, "sortOrder": "desc",
+            "topHitsSplitField": "", "topHitsSize": 1, "applyGlobalQuery": True, "applyGlobalTime": True,
+        },
+        "style": {"type": "VECTOR", "properties": props},
+    }
+
+
+def tracking_objects(time_from, time_to):
+    # thứ tự lớp: dưới -> trên
+    layers = [
+        # vệt: điểm nhỏ, màu theo thời gian (nhạt = cũ, đậm = mới)
+        doc_layer("track-trail", "Vệt đường đi", TRACKS, "", ["gps_time", "speed"],
+                  {"type": "DYNAMIC", "options": {"color": "Blues", "field": {"name": "gps_time", "origin": "source"},
+                                                  "fieldMetaOptions": {"isEnabled": False, "sigma": 3}}},
+                  3, "gps_time", line_w=0, alpha=0.9),
+        doc_layer("track-stop", "Cảnh báo dừng đỗ", DATA_VIEW, Q_STOP,
+                  ["start_time", "phase", "severity", "reason", "duration_s"], "#F5C518", 10, "start_time",
+                  line="#7A5C00"),
+        doc_layer("track-speeding", "Cảnh báo vượt tốc", DATA_VIEW, Q_SPEEDING,
+                  ["start_time", "severity", "max_speed", "speed_limit", "duration_s"], "#E7364C", 8, "start_time",
+                  line="#7A0010"),
+        doc_layer("track-now", "Vị trí hiện tại", POSITIONS, "", ["vehicle_key", "gps_time", "speed", "moving"],
+                  "#1E6FD9", 12, "gps_time", line_w=3, label_field="vehicle_key"),
+    ]
+    return [
+        markdown("gps-track-md-help", "Tracking – hướng dẫn",
+                 "## Theo dõi xe\nChọn **xe** ở ô phía trên. Bản đồ tự làm mới 5 giây/lần khi stream đang chạy. "
+                 "🔵 vị trí hiện tại · chấm xanh nhạt → đậm = vệt đường đi (cũ → mới) · "
+                 "🔴 cảnh báo vượt tốc · 🟡 cảnh báo dừng đỗ. Bấm vào điểm để xem chi tiết."),
+        map_obj("gps-track-map", "Tracking – bản đồ", layers, time_from, time_to),
+        vis("gps-track-now", "Tracking – vị trí hiện tại", "metric",
+            [metric_agg("1", "max", "speed", "Vận tốc hiện tại (km/h)"),
+             metric_agg("2", "max", "gps_time", "Cập nhật lúc")],
+            metric_params(), data_view=POSITIONS),
+        vis("gps-track-speed", "Tracking – vận tốc theo thời gian", "line",
+            [metric_agg("1", "max", "speed", "Vận tốc (km/h)"), date_hist("2", "gps_time")],
+            {**bar_params("Vận tốc (km/h)", stacked=False), "type": "line",
+             "seriesParams": [{"show": True, "type": "line", "mode": "normal",
+                               "data": {"label": "Vận tốc (km/h)", "id": "1"}, "valueAxis": "ValueAxis-1",
+                               "drawLinesBetweenPoints": True, "lineWidth": 2, "showCircles": False,
+                               "interpolate": "linear"}],
+             "addLegend": False},
+            data_view=TRACKS),
+        saved_search("gps-track-events", "Tracking – cảnh báo của xe",
+                     f"({Q_SPEEDING}) or ({Q_STOP})",
+                     ["event_type", "phase", "severity", "max_speed", "speed_limit", "duration_s", "reason"]),
+        dashboard("gps-tracking", "GPS – Theo dõi xe (tracking)", [
+            ("gps-track-md-help", "visualization", 0, 0, 48, 4),
+            ("gps-track-map", "map", 0, 4, 32, 30),
+            ("gps-track-now", "visualization", 32, 4, 16, 9),
+            ("gps-track-speed", "visualization", 32, 13, 16, 21),
+            ("gps-track-events", "search", 0, 34, 48, 14),
+        ], time_from, time_to, refresh_ms=5000,
+            controls=[options_control("vehicle", POSITIONS, "vehicle_key", "Chọn xe")]),
     ]
 
 
@@ -241,6 +321,7 @@ def build_objects(time_from, time_to):
     ]
 
     objs += speeding_maps(time_from, time_to)
+    objs += tracking_objects(time_from, time_to)
 
     # 2 dashboard riêng, bố cục lưới 48 cột
     objs.append(dashboard("gps-alerts-speeding", "GPS – Cảnh báo vượt tốc độ", [
@@ -262,11 +343,19 @@ def build_objects(time_from, time_to):
     return objs
 
 
-DASHBOARD_IDS = ["gps-alerts-speeding", "gps-alerts-stop"]
+DASHBOARD_IDS = ["gps-alerts-speeding", "gps-alerts-stop", "gps-tracking"]
 OLD_DASHBOARD_IDS = ["gps-alerts"]  # bản gộp cũ, xoá khi import để khỏi trùng
 
 
-def dashboard(did, title, layout, time_from, time_to):
+def options_control(cid, data_view, field, title):
+    """Ô chọn giá trị (controls) đặt trên đầu dashboard; chọn 1 giá trị -> lọc mọi panel theo field đó."""
+    return cid, data_view, {"order": 0, "width": "medium", "grow": True, "type": "optionsListControl",
+                            "explicitInput": {"id": cid, "dataViewId": data_view, "fieldName": field,
+                                              "title": title, "singleSelect": True,
+                                              "searchTechnique": "prefix", "selectedOptions": []}}
+
+
+def dashboard(did, title, layout, time_from, time_to, refresh_ms=30000, controls=None):
     panels, refs = [], []
     for i, (oid, otype, x, y, w, h) in enumerate(layout):
         pid = str(i + 1)
@@ -274,16 +363,25 @@ def dashboard(did, title, layout, time_from, time_to):
         panels.append({"version": "7.10.0", "gridData": {"x": x, "y": y, "w": w, "h": h, "i": pid},
                        "panelIndex": pid, "embeddableConfig": cfg, "panelRefName": f"panel_{i}"})
         refs.append({"name": f"panel_{i}", "type": otype, "id": oid})
+    extra = {}
+    if controls:
+        extra["controlGroupInput"] = {
+            "controlStyle": "oneLine", "chainingSystem": "HIERARCHICAL", "showApplySelections": False,
+            "panelsJSON": json.dumps({cid: c for cid, _, c in controls}, ensure_ascii=False),
+            "ignoreParentSettingsJSON": json.dumps({"ignoreFilters": False, "ignoreQuery": False,
+                                                    "ignoreTimerange": False, "ignoreValidations": False}),
+        }
     return {
         "type": "dashboard", "id": did,
         "attributes": {
+            **extra,
             "title": title,
             "description": "Dựng bởi jobs/streaming/kibana_dashboard.py. Sửa trên UI sẽ bị ghi đè nếu chạy lại script.",
             "hits": 0, "version": 1,
             "panelsJSON": json.dumps(panels),
             "optionsJSON": json.dumps({"useMargins": True, "hidePanelTitles": False}),
             "timeRestore": True, "timeFrom": time_from, "timeTo": time_to,
-            "refreshInterval": {"pause": False, "value": 30000},
+            "refreshInterval": {"pause": False, "value": refresh_ms},
             "kibanaSavedObjectMeta": {"searchSourceJSON": search_source("", with_index=False)},
         },
         "references": refs,
