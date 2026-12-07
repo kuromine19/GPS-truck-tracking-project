@@ -25,6 +25,8 @@ Q_SPEEDING = "event_type:speeding and phase:alert"
 Q_STOP = "event_type:stop and (phase:alert or phase:escalate)"
 Q_STOP_ALERT = "event_type:stop and phase:alert"
 Q_STOP_ABNORMAL = "event_type:stop and ((phase:alert and severity:anomalous) or phase:escalate)"
+# bản đồ: nơi lạ + quá lâu (alert mức long = đỗ quá thường lệ ngay từ lúc báo)
+Q_STOP_MAP = "event_type:stop and ((phase:alert and severity:(anomalous or long)) or phase:escalate)"
 
 SPEED_COLORS = {"low": "#D6BF57", "medium": "#DA8B45", "high": "#CC5642"}
 STOP_COLORS = {"normal": "#54B399", "anomalous": "#DA8B45", "long": "#CC5642"}
@@ -212,6 +214,20 @@ def doc_layer(lid, label, data_view, query, tooltip, fill, size, sort_field, lin
     }
 
 
+def stop_map(time_from, time_to):
+    """Vị trí dừng đỗ bất thường: mỗi lần dừng 1 điểm, màu theo mức (cam = nơi lạ, đỏ = quá lâu)."""
+    fill = {"type": "DYNAMIC", "options": {
+        "type": "CATEGORICAL", "field": {"name": "severity", "origin": "source"},
+        "colorCategory": "palette_0", "useCustomColorPalette": True,
+        "customColorPalette": [{"stop": None, "color": "#98A2B3"},
+                               {"stop": "anomalous", "color": STOP_COLORS["anomalous"]},
+                               {"stop": "long", "color": STOP_COLORS["long"]}]}}
+    layer = doc_layer("stop-abnormal", "Dừng đỗ bất thường", DATA_VIEW, Q_STOP_MAP,
+                      ["vehicle_key", "start_time", "severity", "reason", "phase", "duration_s"],
+                      fill, 6, "start_time", alpha=0.85)
+    return map_obj("gps-alerts-st-map", "Dừng đỗ – vị trí dừng bất thường", layer, time_from, time_to)
+
+
 def tracking_objects(time_from, time_to):
     # thứ tự lớp: dưới -> trên
     layers = [
@@ -321,6 +337,7 @@ def build_objects(time_from, time_to):
     ]
 
     objs += speeding_maps(time_from, time_to)
+    objs.append(stop_map(time_from, time_to))
     objs += tracking_objects(time_from, time_to)
 
     # 2 dashboard riêng, bố cục lưới 48 cột
@@ -338,7 +355,8 @@ def build_objects(time_from, time_to):
         ("gps-alerts-st-overview", "visualization", 0, 4, 12, 14),
         ("gps-alerts-st-reason", "visualization", 12, 4, 16, 14),
         ("gps-alerts-st-time", "visualization", 28, 4, 20, 14),
-        ("gps-alerts-st-list", "search", 0, 18, 48, 18),
+        ("gps-alerts-st-map", "map", 0, 18, 48, 24),
+        ("gps-alerts-st-list", "search", 0, 42, 48, 18),
     ], time_from, time_to))
     return objs
 
