@@ -1,4 +1,4 @@
-"""Dashboard Kibana "GPS – Cảnh báo": 2 phần Vượt tốc độ (Safety) và Dừng đỗ bất thường (Compliance).
+"""2 dashboard Kibana: "GPS – Cảnh báo vượt tốc độ" (Safety) và "GPS – Cảnh báo dừng đỗ bất thường" (Compliance).
 
     python3 /opt/jobs/streaming/kibana_dashboard.py                 # import thẳng vào Kibana
     python3 /opt/jobs/streaming/kibana_dashboard.py --out /data/kibana_alerts.ndjson   # chỉ ghi file
@@ -125,7 +125,7 @@ def build_objects(time_from, time_to):
     objs = [
         # ---------------- Phần 1: vượt tốc độ
         markdown("gps-alerts-md-speeding", "Cảnh báo – tiêu đề phần vượt tốc độ",
-                 "## 1. Vượt tốc độ (Safety)\n"
+                 "## Cảnh báo vượt tốc độ (Safety)\n"
                  "Mỗi cảnh báo = 1 đợt vượt `giới hạn + 5 km/h` kéo dài ≥ 30 s. "
                  "Mức: **low** vượt < 10, **medium** < 20, **high** ≥ 20 km/h so với giới hạn của ô đường."),
         vis("gps-alerts-sp-overview", "Vượt tốc – tổng quan", "metric",
@@ -150,7 +150,7 @@ def build_objects(time_from, time_to):
 
         # ---------------- Phần 2: dừng đỗ bất thường
         markdown("gps-alerts-md-stop", "Cảnh báo – tiêu đề phần dừng đỗ",
-                 "## 2. Dừng đỗ bất thường (Compliance)\n"
+                 "## Cảnh báo dừng đỗ bất thường (Compliance)\n"
                  "Dừng ≥ 15 phút. **anomalous** = dừng ở nơi lạ (không phải điểm quen của xe, không phải nơi "
                  "nhiều xe cùng dừng). **long** = đỗ lâu hơn 120 phút hoặc lâu hơn thường lệ của điểm quen "
                  "(cảnh báo ngay khi xe còn đỗ)."),
@@ -179,31 +179,40 @@ def build_objects(time_from, time_to):
                      ["vehicle_key", "phase", "severity", "reason", "duration_s", "location"]),
     ]
 
-    # bố cục: lưới 48 cột
-    layout = [
+    # 2 dashboard riêng, bố cục lưới 48 cột
+    objs.append(dashboard("gps-alerts-speeding", "GPS – Cảnh báo vượt tốc độ", [
         ("gps-alerts-md-speeding", "visualization", 0, 0, 48, 4),
         ("gps-alerts-sp-overview", "visualization", 0, 4, 12, 14),
         ("gps-alerts-sp-time", "visualization", 12, 4, 18, 14),
         ("gps-alerts-sp-hour", "visualization", 30, 4, 18, 14),
-        ("gps-alerts-sp-top", "visualization", 0, 18, 48, 14),
-        ("gps-alerts-md-stop", "visualization", 0, 32, 48, 4),
-        ("gps-alerts-st-overview", "visualization", 0, 36, 12, 14),
-        ("gps-alerts-st-reason", "visualization", 12, 36, 16, 14),
-        ("gps-alerts-st-time", "visualization", 28, 36, 20, 14),
-        ("gps-alerts-st-list", "search", 0, 50, 48, 16),
-    ]
+        ("gps-alerts-sp-top", "visualization", 0, 18, 48, 16),
+    ], time_from, time_to))
+    objs.append(dashboard("gps-alerts-stop", "GPS – Cảnh báo dừng đỗ bất thường", [
+        ("gps-alerts-md-stop", "visualization", 0, 0, 48, 4),
+        ("gps-alerts-st-overview", "visualization", 0, 4, 12, 14),
+        ("gps-alerts-st-reason", "visualization", 12, 4, 16, 14),
+        ("gps-alerts-st-time", "visualization", 28, 4, 20, 14),
+        ("gps-alerts-st-list", "search", 0, 18, 48, 18),
+    ], time_from, time_to))
+    return objs
+
+
+DASHBOARD_IDS = ["gps-alerts-speeding", "gps-alerts-stop"]
+OLD_DASHBOARD_IDS = ["gps-alerts"]  # bản gộp cũ, xoá khi import để khỏi trùng
+
+
+def dashboard(did, title, layout, time_from, time_to):
     panels, refs = [], []
     for i, (oid, otype, x, y, w, h) in enumerate(layout):
         pid = str(i + 1)
-        cfg = {"hidePanelTitles": True} if "-md-" in oid else {}  # panel tiêu đề phần: ẩn tên panel
+        cfg = {"hidePanelTitles": True} if "-md-" in oid else {}  # panel tiêu đề: ẩn tên panel
         panels.append({"version": "7.10.0", "gridData": {"x": x, "y": y, "w": w, "h": h, "i": pid},
                        "panelIndex": pid, "embeddableConfig": cfg, "panelRefName": f"panel_{i}"})
         refs.append({"name": f"panel_{i}", "type": otype, "id": oid})
-
-    objs.append({
-        "type": "dashboard", "id": "gps-alerts",
+    return {
+        "type": "dashboard", "id": did,
         "attributes": {
-            "title": "GPS – Cảnh báo (vượt tốc, dừng đỗ bất thường)",
+            "title": title,
             "description": "Dựng bởi jobs/streaming/kibana_dashboard.py. Sửa trên UI sẽ bị ghi đè nếu chạy lại script.",
             "hits": 0, "version": 1,
             "panelsJSON": json.dumps(panels),
@@ -213,8 +222,7 @@ def build_objects(time_from, time_to):
             "kibanaSavedObjectMeta": {"searchSourceJSON": search_source("", with_index=False)},
         },
         "references": refs,
-    })
-    return objs
+    }
 
 
 # ---- import vào Kibana
@@ -257,8 +265,18 @@ def main():
         for err in res.get("errors", []):
             print(f"[Kibana] lỗi {err.get('type')}/{err.get('id')}: {err.get('error')}")
         raise SystemExit(f"[Kibana] import không thành công ({st}): {res.get('error', '')}")
-    print(f"[Kibana] đã import {res.get('successCount')} đối tượng. "
-          f"Mở: {a.kibana_url.replace('kibana:5601', 'localhost:5601')}/app/dashboards#/view/gps-alerts")
+    for old in OLD_DASHBOARD_IDS:
+        req = urllib.request.Request(f"{a.kibana_url}/api/saved_objects/dashboard/{old}", method="DELETE",
+                                     headers={"kbn-xsrf": "true"})
+        try:
+            urllib.request.urlopen(req, timeout=30)
+            print(f"[Kibana] đã xoá dashboard gộp cũ {old}")
+        except urllib.error.HTTPError:
+            pass  # 404: không có
+    base = a.kibana_url.replace("kibana:5601", "localhost:5601")
+    print(f"[Kibana] đã import {res.get('successCount')} đối tượng. Mở:")
+    for did in DASHBOARD_IDS:
+        print(f"  {base}/app/dashboards#/view/{did}")
 
 
 if __name__ == "__main__":

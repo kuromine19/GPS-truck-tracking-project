@@ -50,7 +50,7 @@ REPLAY ?= /data/replay/$(DATE)_$(DATE)_$(VEHICLES)xe
 es-setup:       ## Tạo index ES + data view Kibana
 	$(COMPOSE) exec spark-client python3 /opt/jobs/streaming/es_setup.py
 
-kibana-dashboard: ## Dashboard "GPS – Cảnh báo" (vượt tốc, dừng đỗ bất thường). Cần es-setup trước
+kibana-dashboard: ## 2 dashboard cảnh báo: vượt tốc độ, dừng đỗ bất thường. Cần es-setup trước
 	$(COMPOSE) exec spark-client python3 /opt/jobs/streaming/kibana_dashboard.py
 
 replay-prepare: ## Tạo dữ liệu phát lại từ Bronze

@@ -36,7 +36,7 @@ Các lệnh `make` chạy trong `infra/`. Máy ~6–8 GB RAM: bắt đầu với
 ```bash
 make up-core && make up-streaming      # MinIO, Spark, Kafka (+ tạo topic)
 make up-serving && make es-setup       # Elasticsearch, Kibana (có thể bỏ qua: stream vẫn chạy, chỉ báo lỗi ES)
-make kibana-dashboard                  # dashboard cảnh báo (cần es-setup trước)
+make kibana-dashboard                  # 2 dashboard cảnh báo (cần es-setup trước)
 make replay-prepare DATE=2022-07-05 VEHICLES=2000
 ```
 
@@ -50,14 +50,15 @@ Xem kết quả:
 - Kafka UI http://localhost:8082 – topic `gps-raw`, `gps-alerts`, lag của consumer
 - Spark UI http://localhost:4040 – tab *Structured Streaming*: tốc độ vào/xử lý, thời gian mỗi batch
 - Kibana http://localhost:5601 – *Discover* / *Maps* với data view `gps-positions`, `gps-events`, `gps-traffic`
-- Dashboard cảnh báo http://localhost:5601/app/dashboards#/view/gps-alerts
+- Dashboard cảnh báo vượt tốc http://localhost:5601/app/dashboards#/view/gps-alerts-speeding
+- Dashboard cảnh báo dừng đỗ http://localhost:5601/app/dashboards#/view/gps-alerts-stop
 
-### Dashboard "GPS – Cảnh báo"
+### Dashboard cảnh báo (2 dashboard riêng)
 
-| Phần | Panel | Lọc |
+| Dashboard | Panel | Lọc |
 |---|---|---|
-| 1. Vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
-| 2. Dừng đỗ bất thường | Tổng quan (nơi lạ, nơi lạ ban đêm, quá lâu, tổng); phân loại nơi dừng (`reason`); theo thời gian và mức; danh sách dừng bất thường | `event_type:stop`, `phase:alert` hoặc `escalate` |
+| `gps-alerts-speeding` – Cảnh báo vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
+| `gps-alerts-stop` – Cảnh báo dừng đỗ bất thường | Tổng quan (nơi lạ, nơi lạ ban đêm, quá lâu, tổng); phân loại nơi dừng (`reason`); theo thời gian và mức; danh sách dừng bất thường | `event_type:stop`, `phase:alert` hoặc `escalate` |
 
 Mỗi sự kiện có nhiều bản ghi (`alert`, `escalate`, `closed`), nên các panel lọc theo `phase` để không đếm trùng.
 Dashboard mở sẵn khoảng 15/06 → 15/07/2022 (dữ liệu phát lại), tự làm mới mỗi 30 s. Đổi khoảng thời gian bằng
