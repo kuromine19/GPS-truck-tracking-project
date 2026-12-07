@@ -1,0 +1,265 @@
+"""Dashboard Kibana "GPS – Cảnh báo": 2 phần Vượt tốc độ (Safety) và Dừng đỗ bất thường (Compliance).
+
+    python3 /opt/jobs/streaming/kibana_dashboard.py                 # import thẳng vào Kibana
+    python3 /opt/jobs/streaming/kibana_dashboard.py --out /data/kibana_alerts.ndjson   # chỉ ghi file
+
+Cần chạy es_setup.py trước (data view id "gps-events"). Chạy lại nhiều lần được: id cố định, ghi đè.
+Dùng visualization dạng aggregation (legacy) thay vì Lens: định dạng ổn định khi import, vẫn sửa được trên UI.
+File .ndjson cũng import tay được: Stack Management -> Saved objects -> Import.
+"""
+import argparse
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+
+DATA_VIEW = "gps-events"
+INDEX_REF = "kibanaSavedObjectMeta.searchSourceJSON.index"
+
+# KQL cho từng nhóm sự kiện (mỗi sự kiện có nhiều bản ghi: alert / escalate / closed -> lọc đúng phase để không đếm trùng)
+Q_SPEEDING = "event_type:speeding and phase:alert"
+Q_STOP = "event_type:stop and (phase:alert or phase:escalate)"
+Q_STOP_ALERT = "event_type:stop and phase:alert"
+Q_STOP_ABNORMAL = "event_type:stop and ((phase:alert and severity:anomalous) or phase:escalate)"
+
+SPEED_COLORS = {"low": "#D6BF57", "medium": "#DA8B45", "high": "#CC5642"}
+STOP_COLORS = {"normal": "#54B399", "anomalous": "#DA8B45", "long": "#CC5642"}
+
+
+# ---- dựng saved object
+def search_source(query, with_index=True):
+    s = {"query": {"query": query, "language": "kuery"}, "filter": []}
+    if with_index:
+        s["indexRefName"] = INDEX_REF
+    return json.dumps(s, ensure_ascii=False)
+
+
+def vis(vid, title, vis_type, aggs, params, query="", colors=None, description=""):
+    with_index = vis_type != "markdown"
+    return {
+        "type": "visualization", "id": vid,
+        "attributes": {
+            "title": title, "description": description, "version": 1,
+            "visState": json.dumps({"title": title, "type": vis_type, "aggs": aggs, "params": params},
+                                   ensure_ascii=False),
+            "uiStateJSON": json.dumps({"vis": {"colors": colors}} if colors else {}),
+            "kibanaSavedObjectMeta": {"searchSourceJSON": search_source(query, with_index)},
+        },
+        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": DATA_VIEW}] if with_index else [],
+    }
+
+
+def count(aid="1", label=None):
+    return {"id": aid, "enabled": True, "type": "count", "schema": "metric",
+            "params": {"customLabel": label} if label else {}}
+
+
+def metric_agg(aid, op, field, label, schema="metric"):
+    return {"id": aid, "enabled": True, "type": op, "schema": schema,
+            "params": {"field": field, "customLabel": label}}
+
+
+def terms(aid, field, schema, size=10, order_by="1", order="desc", label=None):
+    p = {"field": field, "size": size, "order": order, "orderBy": order_by,
+         "otherBucket": False, "missingBucket": False}
+    if label:
+        p["customLabel"] = label
+    return {"id": aid, "enabled": True, "type": "terms", "schema": schema, "params": p}
+
+
+def date_hist(aid="2", field="start_time"):
+    return {"id": aid, "enabled": True, "type": "date_histogram", "schema": "segment",
+            "params": {"field": field, "useNormalizedEsInterval": True, "interval": "auto",
+                       "drop_partials": False, "min_doc_count": 1, "extended_bounds": {}}}
+
+
+def markdown(vid, title, text):
+    return vis(vid, title, "markdown", [], {"fontSize": 12, "openLinksInNewTab": False, "markdown": text})
+
+
+def metric_params():
+    return {"addTooltip": True, "addLegend": False, "type": "metric",
+            "metric": {"percentageMode": False, "useRanges": False, "colorSchema": "Green to Red",
+                       "metricColorMode": "None", "colorsRange": [{"from": 0, "to": 10000}],
+                       "labels": {"show": True}, "invertColors": False,
+                       "style": {"bgFill": "#000", "bgColor": False, "labelColor": False, "subText": "",
+                                 "fontSize": 36}}}
+
+
+def bar_params(y_label, stacked=True):
+    return {
+        "type": "histogram", "grid": {"categoryLines": False},
+        "categoryAxes": [{"id": "CategoryAxis-1", "type": "category", "position": "bottom", "show": True,
+                          "style": {}, "scale": {"type": "linear"},
+                          "labels": {"show": True, "filter": True, "truncate": 100}, "title": {}}],
+        "valueAxes": [{"id": "ValueAxis-1", "name": "LeftAxis-1", "type": "value", "position": "left",
+                       "show": True, "style": {}, "scale": {"type": "linear", "mode": "normal"},
+                       "labels": {"show": True, "rotate": 0, "filter": False, "truncate": 100},
+                       "title": {"text": y_label}}],
+        "seriesParams": [{"show": True, "type": "histogram", "mode": "stacked" if stacked else "normal",
+                          "data": {"label": y_label, "id": "1"}, "valueAxis": "ValueAxis-1",
+                          "drawLinesBetweenPoints": True, "lineWidth": 2, "showCircles": True}],
+        "addTooltip": True, "addLegend": True, "legendPosition": "right", "times": [],
+        "addTimeMarker": False, "labels": {"show": False},
+        "thresholdLine": {"show": False, "value": 10, "width": 1, "style": "full", "color": "#E7664C"},
+    }
+
+
+def table_params():
+    return {"perPage": 10, "showPartialRows": False, "showMetricsAtAllLevels": False,
+            "showTotal": False, "totalFunc": "sum", "percentageCol": ""}
+
+
+def saved_search(sid, title, query, columns):
+    return {
+        "type": "search", "id": sid,
+        "attributes": {"title": title, "description": "", "columns": columns,
+                       "sort": [["start_time", "desc"]], "version": 1,
+                       "kibanaSavedObjectMeta": {"searchSourceJSON": search_source(query)}},
+        "references": [{"name": INDEX_REF, "type": "index-pattern", "id": DATA_VIEW}],
+    }
+
+
+def build_objects(time_from, time_to):
+    objs = [
+        # ---------------- Phần 1: vượt tốc độ
+        markdown("gps-alerts-md-speeding", "Cảnh báo – tiêu đề phần vượt tốc độ",
+                 "## 1. Vượt tốc độ (Safety)\n"
+                 "Mỗi cảnh báo = 1 đợt vượt `giới hạn + 5 km/h` kéo dài ≥ 30 s. "
+                 "Mức: **low** vượt < 10, **medium** < 20, **high** ≥ 20 km/h so với giới hạn của ô đường."),
+        vis("gps-alerts-sp-overview", "Vượt tốc – tổng quan", "metric",
+            [count("1", "Số cảnh báo"), metric_agg("2", "cardinality", "vehicle_key", "Số xe vi phạm"),
+             metric_agg("3", "max", "max_speed", "Vận tốc lớn nhất (km/h)")],
+            metric_params(), Q_SPEEDING),
+        vis("gps-alerts-sp-time", "Vượt tốc – theo thời gian và mức", "histogram",
+            [count("1", "Số cảnh báo"), date_hist("2"),
+             terms("3", "severity", "group", size=3, label="Mức")],
+            bar_params("Số cảnh báo"), Q_SPEEDING, SPEED_COLORS),
+        vis("gps-alerts-sp-hour", "Vượt tốc – theo giờ trong ngày", "histogram",
+            [count("1", "Số cảnh báo"),
+             terms("2", "hour_of_day", "segment", size=24, order_by="_key", order="asc", label="Giờ"),
+             terms("3", "severity", "group", size=3, label="Mức")],
+            bar_params("Số cảnh báo"), Q_SPEEDING, SPEED_COLORS),
+        vis("gps-alerts-sp-top", "Vượt tốc – xe vi phạm nhiều nhất", "table",
+            [count("1", "Số lần"), metric_agg("3", "max", "max_speed", "Vận tốc lớn nhất (km/h)"),
+             metric_agg("4", "min", "speed_limit", "Giới hạn thấp nhất gặp (km/h)"),
+             metric_agg("5", "avg", "duration_s", "Thời lượng TB đến lúc báo (s)"),
+             terms("2", "vehicle_key", "bucket", size=20, label="Xe")],
+            table_params(), Q_SPEEDING),
+
+        # ---------------- Phần 2: dừng đỗ bất thường
+        markdown("gps-alerts-md-stop", "Cảnh báo – tiêu đề phần dừng đỗ",
+                 "## 2. Dừng đỗ bất thường (Compliance)\n"
+                 "Dừng ≥ 15 phút. **anomalous** = dừng ở nơi lạ (không phải điểm quen của xe, không phải nơi "
+                 "nhiều xe cùng dừng). **long** = đỗ lâu hơn 120 phút hoặc lâu hơn thường lệ của điểm quen "
+                 "(cảnh báo ngay khi xe còn đỗ)."),
+        vis("gps-alerts-st-overview", "Dừng đỗ – tổng quan", "metric",
+            [count("1"),
+             {"id": "2", "enabled": True, "type": "filters", "schema": "group", "params": {"filters": [
+                 {"input": {"query": "phase:alert and severity:anomalous", "language": "kuery"},
+                  "label": "Dừng ở nơi lạ"},
+                 {"input": {"query": "phase:alert and reason:*night", "language": "kuery"},
+                  "label": "Nơi lạ, ban đêm"},
+                 {"input": {"query": "phase:escalate or (phase:alert and severity:long)", "language": "kuery"},
+                  "label": "Dừng quá lâu"},
+                 {"input": {"query": "phase:alert", "language": "kuery"}, "label": "Tổng số lần dừng"},
+             ]}}],
+            metric_params(), Q_STOP),
+        vis("gps-alerts-st-reason", "Dừng đỗ – phân loại nơi dừng", "pie",
+            [count("1", "Số lần dừng"), terms("2", "reason", "segment", size=10, label="Nơi dừng")],
+            {"type": "pie", "addTooltip": True, "addLegend": True, "legendPosition": "right", "isDonut": True,
+             "labels": {"show": True, "values": True, "last_level": True, "truncate": 100}},
+            Q_STOP_ALERT),
+        vis("gps-alerts-st-time", "Dừng đỗ – theo thời gian và mức", "histogram",
+            [count("1", "Số cảnh báo"), date_hist("2"),
+             terms("3", "severity", "group", size=3, label="Mức")],
+            bar_params("Số cảnh báo"), Q_STOP, STOP_COLORS),
+        saved_search("gps-alerts-st-list", "Dừng đỗ bất thường – danh sách", Q_STOP_ABNORMAL,
+                     ["vehicle_key", "phase", "severity", "reason", "duration_s", "location"]),
+    ]
+
+    # bố cục: lưới 48 cột
+    layout = [
+        ("gps-alerts-md-speeding", "visualization", 0, 0, 48, 4),
+        ("gps-alerts-sp-overview", "visualization", 0, 4, 12, 14),
+        ("gps-alerts-sp-time", "visualization", 12, 4, 18, 14),
+        ("gps-alerts-sp-hour", "visualization", 30, 4, 18, 14),
+        ("gps-alerts-sp-top", "visualization", 0, 18, 48, 14),
+        ("gps-alerts-md-stop", "visualization", 0, 32, 48, 4),
+        ("gps-alerts-st-overview", "visualization", 0, 36, 12, 14),
+        ("gps-alerts-st-reason", "visualization", 12, 36, 16, 14),
+        ("gps-alerts-st-time", "visualization", 28, 36, 20, 14),
+        ("gps-alerts-st-list", "search", 0, 50, 48, 16),
+    ]
+    panels, refs = [], []
+    for i, (oid, otype, x, y, w, h) in enumerate(layout):
+        pid = str(i + 1)
+        cfg = {"hidePanelTitles": True} if "-md-" in oid else {}  # panel tiêu đề phần: ẩn tên panel
+        panels.append({"version": "7.10.0", "gridData": {"x": x, "y": y, "w": w, "h": h, "i": pid},
+                       "panelIndex": pid, "embeddableConfig": cfg, "panelRefName": f"panel_{i}"})
+        refs.append({"name": f"panel_{i}", "type": otype, "id": oid})
+
+    objs.append({
+        "type": "dashboard", "id": "gps-alerts",
+        "attributes": {
+            "title": "GPS – Cảnh báo (vượt tốc, dừng đỗ bất thường)",
+            "description": "Dựng bởi jobs/streaming/kibana_dashboard.py. Sửa trên UI sẽ bị ghi đè nếu chạy lại script.",
+            "hits": 0, "version": 1,
+            "panelsJSON": json.dumps(panels),
+            "optionsJSON": json.dumps({"useMargins": True, "hidePanelTitles": False}),
+            "timeRestore": True, "timeFrom": time_from, "timeTo": time_to,
+            "refreshInterval": {"pause": False, "value": 30000},
+            "kibanaSavedObjectMeta": {"searchSourceJSON": search_source("", with_index=False)},
+        },
+        "references": refs,
+    })
+    return objs
+
+
+# ---- import vào Kibana
+def import_ndjson(kibana_url, ndjson):
+    boundary = uuid.uuid4().hex
+    body = (f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="gps_alerts.ndjson"\r\n'
+            "Content-Type: application/ndjson\r\n\r\n").encode() + ndjson.encode() + \
+        f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        f"{kibana_url}/api/saved_objects/_import?overwrite=true", data=body, method="POST",
+        headers={"kbn-xsrf": "true", "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, {"error": e.read().decode()[:500]}
+    except urllib.error.URLError as e:
+        return 0, {"error": f"không kết nối được Kibana: {e.reason}"}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Dashboard Kibana cảnh báo vượt tốc / dừng đỗ bất thường")
+    ap.add_argument("--kibana-url", default=os.environ.get("KIBANA_URL", "http://kibana:5601"))
+    ap.add_argument("--time-from", default="2022-06-15T00:00:00.000+07:00",
+                    help="khoảng thời gian mặc định khi mở dashboard (dữ liệu phát lại là năm 2022)")
+    ap.add_argument("--time-to", default="2022-07-15T00:00:00.000+07:00")
+    ap.add_argument("--out", help="chỉ ghi file .ndjson, không import")
+    a = ap.parse_args()
+
+    ndjson = "\n".join(json.dumps(o, ensure_ascii=False) for o in build_objects(a.time_from, a.time_to)) + "\n"
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.write(ndjson)
+        print(f"[Kibana] đã ghi {a.out}")
+        return
+
+    st, res = import_ndjson(a.kibana_url, ndjson)
+    if st >= 300 or st == 0 or not res.get("success", False):
+        for err in res.get("errors", []):
+            print(f"[Kibana] lỗi {err.get('type')}/{err.get('id')}: {err.get('error')}")
+        raise SystemExit(f"[Kibana] import không thành công ({st}): {res.get('error', '')}")
+    print(f"[Kibana] đã import {res.get('successCount')} đối tượng. "
+          f"Mở: {a.kibana_url.replace('kibana:5601', 'localhost:5601')}/app/dashboards#/view/gps-alerts")
+
+
+if __name__ == "__main__":
+    main()

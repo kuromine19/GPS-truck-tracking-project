@@ -22,6 +22,7 @@ Kafka gps-raw (key = vehicle_key)               ├─► Kafka gps-alerts (cả
 | `producer.py` | Đọc Parquet tuần tự, gửi vào `gps-raw` theo nhịp `--speedup` (và `--max-rate` cho thí nghiệm tải) |
 | `stream_process.py` | Truy vấn `points` (Bronze/Silver/quarantine/vị trí), `events` (phát hiện sự kiện), `traffic` (tổng hợp) |
 | `es_setup.py` | Tạo index ES (có `geo_point`) và data view Kibana |
+| `kibana_dashboard.py` | Dashboard Kibana "GPS – Cảnh báo": vượt tốc độ và dừng đỗ bất thường |
 | `../common/gps_parse.py` | Đọc mảng điểm và quy tắc làm sạch – **dùng chung với batch** (`to_silver.py`) |
 
 **Vì sao không phát thẳng từ dump:** dữ liệu trong dump không theo thứ tự thời gian (mỗi phần
@@ -35,6 +36,7 @@ Các lệnh `make` chạy trong `infra/`. Máy ~6–8 GB RAM: bắt đầu với
 ```bash
 make up-core && make up-streaming      # MinIO, Spark, Kafka (+ tạo topic)
 make up-serving && make es-setup       # Elasticsearch, Kibana (có thể bỏ qua: stream vẫn chạy, chỉ báo lỗi ES)
+make kibana-dashboard                  # dashboard cảnh báo (cần es-setup trước)
 make replay-prepare DATE=2022-07-05 VEHICLES=2000
 ```
 
@@ -48,6 +50,19 @@ Xem kết quả:
 - Kafka UI http://localhost:8082 – topic `gps-raw`, `gps-alerts`, lag của consumer
 - Spark UI http://localhost:4040 – tab *Structured Streaming*: tốc độ vào/xử lý, thời gian mỗi batch
 - Kibana http://localhost:5601 – *Discover* / *Maps* với data view `gps-positions`, `gps-events`, `gps-traffic`
+- Dashboard cảnh báo http://localhost:5601/app/dashboards#/view/gps-alerts
+
+### Dashboard "GPS – Cảnh báo"
+
+| Phần | Panel | Lọc |
+|---|---|---|
+| 1. Vượt tốc độ | Tổng quan (số cảnh báo, số xe, vận tốc lớn nhất); theo thời gian và mức; theo giờ trong ngày; bảng xe vi phạm nhiều nhất | `event_type:speeding and phase:alert` |
+| 2. Dừng đỗ bất thường | Tổng quan (nơi lạ, nơi lạ ban đêm, quá lâu, tổng); phân loại nơi dừng (`reason`); theo thời gian và mức; danh sách dừng bất thường | `event_type:stop`, `phase:alert` hoặc `escalate` |
+
+Mỗi sự kiện có nhiều bản ghi (`alert`, `escalate`, `closed`), nên các panel lọc theo `phase` để không đếm trùng.
+Dashboard mở sẵn khoảng 15/06 → 15/07/2022 (dữ liệu phát lại), tự làm mới mỗi 30 s. Đổi khoảng thời gian bằng
+`--time-from/--time-to`. Chạy lại script sẽ **ghi đè** các chỉnh sửa trên UI; muốn giữ chỉnh sửa thì lưu thành
+dashboard khác (*Save as*). `--out file.ndjson` để xuất file import tay (Stack Management → Saved objects).
 
 Chạy lại từ đầu: dừng stream, xoá `s3a://gps/_checkpoints/streaming/` và các bảng `*/stream_*` trên MinIO
 (console http://localhost:9001), rồi `stream_process.py --starting-offsets earliest` nếu muốn đọc lại Kafka.
