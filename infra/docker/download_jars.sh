@@ -24,3 +24,9 @@ for j in "${JARS[@]}"; do
   echo "-> $(basename "$j")"
   curl -fsSL --retry 3 -o "$DEST/$(basename "$j")" "$MAVEN/$j"
 done
+
+# GraphFrames (Spark Packages, cho PageRank trên GraphX)
+GF_JAR="graphframes-0.8.3-spark3.5-s_2.12.jar"
+echo "-> $GF_JAR"
+curl -fsSL --retry 3 -o "$DEST/$GF_JAR" \
+  "https://repos.spark-packages.org/graphframes/graphframes/0.8.3-spark3.5-s_2.12/$GF_JAR"

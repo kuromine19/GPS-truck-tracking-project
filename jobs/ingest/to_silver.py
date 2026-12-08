@@ -43,7 +43,10 @@ def parse_args():
 
 def main():
     args = parse_args()
-    spark = SparkSession.builder.appName("ingest-to-silver").getOrCreate()
+    spark = (SparkSession.builder.appName("ingest-to-silver")
+             .config("spark.sql.parquet.datetimeRebaseModeInWrite", "CORRECTED")  # quarantine có ngày giờ hỏng (năm 0001...)
+             .config("spark.sql.parquet.int96RebaseModeInWrite", "CORRECTED")
+             .getOrCreate())
 
     bronze = spark.read.format(args.format).load(args.input)
     d_from = d_to = None
