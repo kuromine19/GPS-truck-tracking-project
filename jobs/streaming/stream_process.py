@@ -82,6 +82,10 @@ def parse_args():
     ap.add_argument("--max-drive-h", type=float, default=4)
     ap.add_argument("--rest-min", type=float, default=15)
     ap.add_argument("--grid-deg", type=float, default=0.05, help="kích thước ô lưới (độ) cho traffic")
+    ap.add_argument("--track-every-s", type=float, default=30,
+                    help="vệt đường đi (index gps-tracks): mỗi xe giữ 1 điểm / số giây này (0 = không ghi)")
+    ap.add_argument("--track-vehicles", default="",
+                    help="chỉ ghi vệt cho các vehicle_key này (cách nhau dấu phẩy). Để trống = mọi xe")
     return ap.parse_args()
 
 
@@ -150,6 +154,23 @@ def valid_points(spark, a):
 
 
 # ---- points
+def track_points(valid, a):
+    """Điểm cho vệt đường đi trên dashboard tracking: lấy mẫu mỗi xe 1 điểm / --track-every-s giây.
+    Bản ES basic không có geo_line nên Kibana vẽ vệt bằng chuỗi điểm này."""
+    tr = valid
+    keys = [int(v) for v in a.track_vehicles.split(",") if v.strip()]
+    if keys:
+        tr = tr.where(F.col("vehicle_key").isin(keys))
+    w = Window.partitionBy("vehicle_key", "_b").orderBy("gps_time")
+    return (tr.withColumn("_b", F.floor(F.col("gps_time").cast("double") / a.track_every_s))
+              .withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
+              .select(F.concat_ws("-", F.col("vehicle_key").cast("string"),
+                                  to_ms("gps_time").cast("string")).alias("doc_id"),
+                      F.col("vehicle_key").cast("string").alias("vehicle_key"),
+                      to_ms("gps_time").alias("gps_time"), "speed", "heading",
+                      F.struct("lat", "lon").alias("location")))
+
+
 def start_points(spark, a):
     lake = a.lake
 
@@ -198,6 +219,9 @@ def start_points(spark, a):
                             (F.col("speed") >= a.stop_speed).alias("moving")))
             es_bulk(a.es_url, "gps-positions", [r.asDict(recursive=True) for r in last.collect()],
                     "vehicle_key")
+            if a.track_every_s > 0:
+                es_bulk(a.es_url, "gps-tracks", [r.asDict(recursive=True) for r in track_points(valid, a).collect()],
+                        "doc_id")
         pts.unpersist()
         batch.unpersist()
 

@@ -2,7 +2,8 @@
 COMPOSE = docker compose
 
 .PHONY: env build up-core up-streaming up-serving up-orchestration up-all workers ps logs smoke smoke-kafka down clean \
-        es-setup replay-prepare produce stream test-detector stop-places
+        es-setup kibana-dashboard replay-prepare produce stream test-detector stop-places \
+        osm-download osm-extract osm-speed-limit
 
 env:            ## Tạo file .env từ mẫu (chỉ khi chưa có)
 	@test -f .env || (cp .env.example .env && echo 'Đã tạo .env, hãy đổi mật khẩu')
@@ -48,6 +49,9 @@ REPLAY ?= /data/replay/$(DATE)_$(DATE)_$(VEHICLES)xe
 
 es-setup:       ## Tạo index ES + data view Kibana
 	$(COMPOSE) exec spark-client python3 /opt/jobs/streaming/es_setup.py
+
+kibana-dashboard: ## 2 dashboard cảnh báo: vượt tốc độ, dừng đỗ bất thường. Cần es-setup trước
+	$(COMPOSE) exec spark-client python3 /opt/jobs/streaming/kibana_dashboard.py
 
 replay-prepare: ## Tạo dữ liệu phát lại từ Bronze
 	$(COMPOSE) exec spark-client spark-submit /opt/jobs/streaming/prepare_replay.py --date $(DATE) --vehicles $(VEHICLES)

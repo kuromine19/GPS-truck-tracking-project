@@ -25,8 +25,26 @@ INDICES = {
         "n_points": {"type": "integer"}, "n_vehicles": {"type": "integer"},
         "avg_speed": {"type": "float"}, "n_moving_points": {"type": "integer"},
     },
+    # vệt đường đi (stream_process.py --track-every-s), cho dashboard tracking
+    "gps-tracks": {
+        "doc_id": KW, "vehicle_key": KW, "gps_time": DATE, "speed": {"type": "float"},
+        "heading": {"type": "integer"}, "location": {"type": "geo_point"},
+    },
 }
-TIME_FIELD = {"gps-positions": "gps_time", "gps-events": "start_time", "gps-traffic": "window_start"}
+TIME_FIELD = {"gps-positions": "gps_time", "gps-events": "start_time", "gps-traffic": "window_start",
+              "gps-tracks": "gps_time"}
+
+# trường tính toán của data view (không lưu trong ES, tính lúc truy vấn); kibana_dashboard.py dùng
+RUNTIME_FIELDS = {
+    "gps-events": {
+        "vuot_gioi_han": {
+            "label": "Vượt giới hạn (km/h)",
+            "field": {"type": "double", "script": {"source": (
+                'if (doc["max_speed"].size() > 0 && doc["speed_limit"].size() > 0) '
+                '{ emit(doc["max_speed"].value - doc["speed_limit"].value); }')}},
+        },
+    },
+}
 
 
 def call(method, url, body=None, headers=None):
@@ -63,8 +81,11 @@ def main():
             raise SystemExit(f"[ES] lỗi tạo {idx}: {st} {body[:300]}")
 
     for idx, tf in TIME_FIELD.items():
+        rt = RUNTIME_FIELDS.get(idx, {})
         st, body = call("POST", f"{a.kibana_url}/api/data_views/data_view", {
-            "data_view": {"id": idx, "title": idx, "name": idx, "timeFieldName": tf},
+            "data_view": {"id": idx, "title": idx, "name": idx, "timeFieldName": tf,
+                          "runtimeFieldMap": {k: v["field"] for k, v in rt.items()},
+                          "fieldAttrs": {k: {"customLabel": v["label"]} for k, v in rt.items()}},
             "override": True,
         }, headers={"kbn-xsrf": "true"})
         print(f"[Kibana] data view {idx}: {'ok' if st < 300 else f'lỗi {st} {body[:200]}'}")
