@@ -235,11 +235,9 @@ def stop_map(time_from, time_to):
 def tracking_objects(time_from, time_to):
     # thứ tự lớp: dưới -> trên
     layers = [
-        # vệt: điểm nhỏ, màu theo thời gian (nhạt = cũ, đậm = mới)
-        doc_layer("track-trail", "Vệt đường đi", TRACKS, "", ["gps_time", "speed"],
-                  {"type": "DYNAMIC", "options": {"color": "Greens", "field": {"name": "gps_time", "origin": "source"},
-                                                  "fieldMetaOptions": {"isEnabled": False, "sigma": 3}}},
-                  3, "gps_time", line_w=0, alpha=0.9),
+        # vệt: chuỗi điểm nhỏ màu tím đậm
+        doc_layer("track-trail", "Vệt đường đi", TRACKS, "", ["gps_time", "speed"], "#4B1D7A", 4, "gps_time",
+                  line_w=0, alpha=0.9),
         doc_layer("track-stop", "Cảnh báo dừng đỗ", DATA_VIEW, Q_STOP,
                   ["start_time", "phase", "severity", "reason", "duration_s"], "#F5C518", 10, "start_time",
                   line="#7A5C00"),
@@ -252,7 +250,7 @@ def tracking_objects(time_from, time_to):
     return [
         markdown("gps-track-md-help", "Tracking – hướng dẫn",
                  "## Theo dõi xe\nChọn **xe** ở ô phía trên. Bản đồ tự làm mới 5 giây/lần khi stream đang chạy. "
-                 "🔵 vị trí hiện tại · chấm xanh lá nhạt → đậm = vệt đường đi (cũ → mới) · "
+                 "🔵 vị trí hiện tại · chấm tím = vệt đường đi · "
                  "🔴 cảnh báo vượt tốc · 🟡 cảnh báo dừng đỗ. Bấm vào điểm để xem chi tiết."),
         map_obj("gps-track-map", "Tracking – bản đồ", layers, time_from, time_to),
         vis("gps-track-now", "Tracking – vị trí hiện tại", "metric",

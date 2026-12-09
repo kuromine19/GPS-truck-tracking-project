@@ -71,7 +71,7 @@ dashboard khác (*Save as*). `--out file.ndjson` để xuất file import tay (S
 ### Dashboard theo dõi xe (`gps-tracking`)
 
 Chọn 1 xe ở ô **Chọn xe** phía trên; mọi panel lọc theo xe đó, tự làm mới 5 s/lần khi stream đang chạy.
-Bản đồ có 4 lớp: vệt đường đi (chấm nhỏ, xanh lá nhạt → đậm = cũ → mới), cảnh báo dừng đỗ (vàng), cảnh báo vượt
+Bản đồ có 4 lớp: vệt đường đi (chấm nhỏ tím đậm), cảnh báo dừng đỗ (vàng), cảnh báo vượt
 tốc (đỏ), vị trí hiện tại (xanh đậm). Bên cạnh: vận tốc hiện tại, biểu đồ vận tốc theo thời gian, danh sách cảnh báo.
 
 Vệt đường đi lấy từ index `gps-tracks`, do truy vấn `points` ghi: mỗi xe giữ 1 điểm / `--track-every-s` giây
